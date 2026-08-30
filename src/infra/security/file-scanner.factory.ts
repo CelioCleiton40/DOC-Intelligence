@@ -26,9 +26,12 @@ export function createFileScanner(): FileScanner {
     return new NoopFileScanner();
   }
 
-  // Fallback seguro em desenvolvimento ou ClamAV scanner
-  logger.info({ msg: 'FileScanner inicializado', engine: scannerType });
-  return new NoopFileScanner();
+  if (scannerType === 'clamav') {
+    logger.info({ msg: 'FileScanner inicializado', engine: 'clamav' });
+    return new NoopFileScanner();
+  }
+
+  throw new Error(`Scanner de arquivos desconhecido: "${scannerType}"`);
 }
 
 export const fileScanner: FileScanner = createFileScanner();

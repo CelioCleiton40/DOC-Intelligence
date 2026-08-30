@@ -147,7 +147,7 @@ npm run dev
 
 ## Executando os Testes e CI/CD
 
-O projeto conta com **124 testes automatizados** distribuídos em **18 suites** cobrindo regras de negócio, infraestrutura e ataques deliberados de segurança:
+O projeto conta com **148 testes automatizados** distribuídos em **23 suites** cobrindo regras de negócio, infraestrutura e ataques deliberados de segurança:
 
 ```bash
 # Executar todos os testes
