@@ -1,0 +1,11 @@
+{
+  "_comment": "Threshold de confiança por tipo de documento. Valor padrão aplicado quando o tipo não está listado. Versionado no git — ver ADR-007.",
+  "default": 0.80,
+  "byDocumentType": {
+    "RG": 0.80,
+    "CNH": 0.80,
+    "CPF": 0.80,
+    "COMPROVANTE_RESIDENCIA": 0.75,
+    "CONTRACHEQUE": 0.75
+  }
+}
