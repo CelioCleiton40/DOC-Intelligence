@@ -1,187 +1,122 @@
+/**
+ * @fileoverview Handler principal do job de processamento de documentos.
+ *
+ * Orquestra o fluxo de processamento assíncrono:
+ * 1. Atualiza status do documento para PROCESSING
+ * 2. Lê o arquivo do storage
+ * 3. Chama o provider de IA
+ * 4. Avalia o score de confiança contra o threshold configurado
+ * 5. Persiste o resultado com todos os metadados de rastreabilidade
+ * 6. Atualiza o status do documento (APPROVED ou UNDER_REVIEW)
+ * 7. Registra a tentativa para auditoria
+ *
+ * @module processing/processing.job
+ */
+
 import prisma from '../../infra/database/client';
 import { storageAdapter } from '../../infra/storage/local-storage.adapter';
 import { aiProvider } from '../ai/ai.factory';
+import { evaluateConfidence } from './threshold.service';
+import { recordAttempt, markAsAIUnavailable } from './audit.service';
 import logger from '../../shared/utils/logger';
 import type { DocumentJobPayload } from '../../infra/queue/queue';
 import type { FailureReason } from '@prisma/client';
-import thresholds from '../../config/thresholds.json';
-
-type ThresholdsConfig = typeof thresholds;
 
 /**
- * Retorna o threshold de confiança para um tipo de documento.
- * Lê de thresholds.json — versionado no git (ADR-007).
- */
-function getThresholdForType(documentType: string): number {
-  const byType = thresholds.byDocumentType as Record<string, number>;
-  return byType[documentType] ?? thresholds.default;
-}
-
-/**
- * Executa o processamento de um documento:
- * 1. Atualiza status para PROCESSING
- * 2. Lê arquivo do storage
- * 3. Chama o provider de IA
- * 4. Avalia confiança vs. threshold
- * 5. Grava resultado em processing_results
- * 6. Atualiza status do documento (APPROVED ou UNDER_REVIEW)
- * 7. Registra a tentativa em processing_attempts
+ * Executa o processamento completo de um documento.
  *
- * Em caso de falha irrecuperável (job esgotou tentativas no BullMQ),
- * o documento vai para UNDER_REVIEW com failure_reason = AI_UNAVAILABLE.
+ * Esta função é chamada pelo worker BullMQ para cada job da fila.
+ * Em caso de erro, relança a exceção para que o BullMQ gerencie o retry.
+ *
+ * @param payload - Dados do job: documentId, storagePath, mimeType, attemptNumber
+ * @throws Relança qualquer erro do provider de IA para retry pelo BullMQ
  */
 export async function processDocumentJob(payload: DocumentJobPayload): Promise<void> {
   const { documentId, storagePath, mimeType, attemptNumber } = payload;
   const startTime = Date.now();
 
-  logger.info({
-    msg: 'Iniciando processamento',
-    documentId,
-    attemptNumber,
-    provider: aiProvider.providerName,
-  });
+  logger.info({ msg: 'Iniciando processamento', documentId, attemptNumber });
 
-  // 1. Atualizar status para PROCESSING
   await prisma.document.update({
     where: { id: documentId },
     data: { status: 'PROCESSING' },
   });
 
-  let durationMs = 0;
   let success = false;
   let errorMessage: string | undefined;
 
   try {
-    // 2. Ler arquivo
     const fileBuffer = await storageAdapter.read(storagePath);
+    const result = await aiProvider.analyzeDocument(fileBuffer, mimeType);
+    const { approved, threshold } = evaluateConfidence(result.confidenceScore, result.documentType);
 
-    // 3. Chamar provider de IA
-    const analysisResult = await aiProvider.analyzeDocument(fileBuffer, mimeType);
-    durationMs = Date.now() - startTime;
-
-    // 4. Avaliar confiança
-    const threshold = getThresholdForType(analysisResult.documentType);
-    const approved = analysisResult.confidenceScore >= threshold;
     const newStatus = approved ? 'APPROVED' : 'UNDER_REVIEW';
     const failureReason: FailureReason | null = approved ? null : 'LOW_CONFIDENCE';
 
-    // 5. Gravar resultado
-    await prisma.processingResult.upsert({
-      where: { documentId },
-      create: {
-        documentId,
-        documentType: analysisResult.documentType,
-        extractedFields: analysisResult.extractedFields,
-        suggestedFilename: analysisResult.suggestedFilename,
-        confidenceScore: analysisResult.confidenceScore,
-        confidenceThresholdUsed: threshold,
-        failureReason,
-        aiProvider: aiProvider.providerName,
-        aiModelVersion: aiProvider.modelVersion,
-        promptVersion: aiProvider.promptVersion,
-      },
-      update: {
-        documentType: analysisResult.documentType,
-        extractedFields: analysisResult.extractedFields,
-        suggestedFilename: analysisResult.suggestedFilename,
-        confidenceScore: analysisResult.confidenceScore,
-        confidenceThresholdUsed: threshold,
-        failureReason,
-        aiProvider: aiProvider.providerName,
-        aiModelVersion: aiProvider.modelVersion,
-        promptVersion: aiProvider.promptVersion,
-      },
-    });
-
-    // 6. Atualizar status do documento
-    await prisma.document.update({
-      where: { id: documentId },
-      data: { status: newStatus },
-    });
+    await saveProcessingResult({ documentId, result, threshold, failureReason });
+    await prisma.document.update({ where: { id: documentId }, data: { status: newStatus } });
 
     success = true;
-
-    logger.info({
-      msg: 'Processamento concluído',
-      documentId,
-      status: newStatus,
-      documentType: analysisResult.documentType,
-      confidenceScore: analysisResult.confidenceScore,
-      threshold,
-      durationMs,
-    });
+    logger.info({ msg: 'Processamento concluído', documentId, status: newStatus });
   } catch (error) {
-    durationMs = Date.now() - startTime;
     errorMessage = error instanceof Error ? error.message : String(error);
-
-    logger.error({
-      msg: 'Falha no processamento',
+    logger.error({ msg: 'Falha no processamento', documentId, error: errorMessage });
+    throw error; // BullMQ gerencia o retry
+  } finally {
+    await recordAttempt({
       documentId,
       attemptNumber,
-      durationMs,
-      error: errorMessage,
+      success,
+      durationMs: Date.now() - startTime,
+      errorMessage,
     });
-
-    // Re-lança para o BullMQ gerenciar o retry
-    throw error;
-  } finally {
-    // 7. Registrar tentativa (sempre, independente do resultado)
-    try {
-      await prisma.processingAttempt.create({
-        data: {
-          documentId,
-          attemptNumber,
-          status: success ? 'SUCCESS' : 'FAILED',
-          errorMessage,
-          durationMs,
-        },
-      });
-    } catch (auditError) {
-      // Falha na auditoria não deve bloquear o fluxo principal
-      logger.error({
-        msg: 'Falha ao registrar tentativa de processamento',
-        documentId,
-        error: auditError instanceof Error ? auditError.message : String(auditError),
-      });
-    }
   }
 }
 
 /**
- * Chamado pelo BullMQ quando o job esgota todas as tentativas.
- * Marca o documento como UNDER_REVIEW com failure_reason = AI_UNAVAILABLE.
+ * Persiste o resultado do processamento de IA com metadados completos
+ * para rastreabilidade (provider, modelo, prompt, threshold).
  *
- * Distingue claramente o caso de "IA indisponível" de "IA respondeu com
- * baixa confiança" — informação útil para quem revisa a fila.
+ * Usa `upsert` para suportar reprocessamento sem duplicar registros.
  */
-export async function handleJobFailedAllAttempts(
-  documentId: string,
-  lastError: string
-): Promise<void> {
-  logger.warn({
-    msg: 'Documento esgotou tentativas de processamento — encaminhando para revisão',
-    documentId,
-    failureReason: 'AI_UNAVAILABLE',
-    lastError,
-  });
+async function saveProcessingResult(params: {
+  documentId: string;
+  result: Awaited<ReturnType<typeof aiProvider.analyzeDocument>>;
+  threshold: number;
+  failureReason: FailureReason | null;
+}): Promise<void> {
+  const { documentId, result, threshold, failureReason } = params;
 
-  await prisma.$transaction([
-    prisma.processingResult.upsert({
-      where: { documentId },
-      create: {
-        documentId,
-        failureReason: 'AI_UNAVAILABLE',
-        aiProvider: aiProvider.providerName,
-        aiModelVersion: aiProvider.modelVersion,
-        promptVersion: aiProvider.promptVersion,
-      },
-      update: {
-        failureReason: 'AI_UNAVAILABLE',
-      },
-    }),
-    prisma.document.update({
-      where: { id: documentId },
-      data: { status: 'UNDER_REVIEW' },
-    }),
-  ]);
+  await prisma.processingResult.upsert({
+    where: { documentId },
+    create: {
+      documentId,
+      documentType: result.documentType,
+      extractedFields: result.extractedFields,
+      suggestedFilename: result.suggestedFilename,
+      confidenceScore: result.confidenceScore,
+      confidenceThresholdUsed: threshold,
+      failureReason,
+      aiProvider: aiProvider.providerName,
+      aiModelVersion: aiProvider.modelVersion,
+      promptVersion: aiProvider.promptVersion,
+    },
+    update: {
+      documentType: result.documentType,
+      extractedFields: result.extractedFields,
+      suggestedFilename: result.suggestedFilename,
+      confidenceScore: result.confidenceScore,
+      confidenceThresholdUsed: threshold,
+      failureReason,
+      aiProvider: aiProvider.providerName,
+      aiModelVersion: aiProvider.modelVersion,
+      promptVersion: aiProvider.promptVersion,
+    },
+  });
 }
+
+/**
+ * Re-exporta `markAsAIUnavailable` para uso no worker ao esgotar tentativas.
+ * O worker chama esta função no evento `failed` quando `isLastAttempt === true`.
+ */
+export { markAsAIUnavailable as handleJobFailedAllAttempts };

@@ -1,164 +1,110 @@
+/**
+ * @fileoverview Serviço de revisão humana de documentos.
+ *
+ * Gerencia a fila de revisão e as ações do revisor (aprovação, rejeição,
+ * reprocessamento e marcação manual de duplicata). Todas as ações são
+ * auditadas na tabela `review_actions`.
+ *
+ * @module review/review.service
+ */
+
+import { fetchReviewQueue, persistReviewAction } from './review.repository';
 import prisma from '../../infra/database/client';
 import { NotFoundError, InvalidStatusTransitionError } from '../../shared/errors/app.error';
 import logger from '../../shared/utils/logger';
-import type { ReviewQueueItemDTO, PaginatedResponseDTO } from '../../shared/types';
+import type { ReviewQueueItemDTO } from '../../shared/types';
 import { z } from 'zod';
 
+/** Schema de validação para submissão de revisão. */
 export const ReviewSubmitSchema = z.object({
+  /** ID do revisor — usado para auditoria. Pode ser e-mail ou identificador interno. */
   reviewerId: z.string().min(1, 'reviewerId é obrigatório'),
+  /** Ação escolhida pelo revisor. */
   action: z.enum(['APPROVED', 'REJECTED', 'REPROCESS', 'MARKED_DUPLICATE']),
+  /** Campos corrigidos pelo revisor (parcial ou total). */
   correctedFields: z.record(z.string()).optional(),
+  /** Observações livres para registro. */
   notes: z.string().optional(),
 });
 
 export type ReviewSubmitInput = z.infer<typeof ReviewSubmitSchema>;
 
 /**
- * Lista a fila de revisão usando SELECT ... FOR UPDATE SKIP LOCKED.
+ * Retorna itens da fila de revisão disponíveis para o revisor.
  *
- * SKIP LOCKED garante que dois revisores que abrem a fila simultaneamente
- * recebem itens diferentes — sem conflito de edição (fato g do enunciado).
+ * Usa `SELECT FOR UPDATE SKIP LOCKED` internamente para distribuir
+ * itens entre revisores simultâneos sem conflito — ver ADR-005.
  *
- * Implementação: Prisma não suporta SKIP LOCKED nativamente, então usamos
- * $queryRaw para a consulta com lock e em seguida buscamos os detalhes
- * via findMany (que não trava).
- *
- * NOTA: O lock é por transação. Como o HTTP é stateless, o lock é liberado
- * ao fim da requisição. Em produção, considerar sessão de revisão com TTL
- * (checklist de riscos conhecidos).
+ * @param options.limit - Máximo de itens (padrão 10, máximo 50)
+ * @param options.reviewerId - Identificador do revisor para log
+ * @returns Lista de documentos com campos extraídos para conferência
  */
 export async function getReviewQueue(options: {
   limit: number;
   reviewerId: string;
 }): Promise<ReviewQueueItemDTO[]> {
-  const { limit, reviewerId } = options;
-
-  // Busca IDs de documentos disponíveis para revisão com lock pessimista
-  const lockedRows = await prisma.$queryRaw<Array<{ id: string }>>`
-    SELECT id FROM documents
-    WHERE status = 'UNDER_REVIEW'
-    ORDER BY created_at ASC
-    LIMIT ${limit}
-    FOR UPDATE SKIP LOCKED
-  `;
-
-  if (lockedRows.length === 0) {
-    return [];
-  }
-
-  const ids = lockedRows.map((r) => r.id);
-
-  // Busca detalhes completos dos documentos travados
-  const documents = await prisma.document.findMany({
-    where: { id: { in: ids } },
-    include: { processingResult: true },
-    orderBy: { createdAt: 'asc' },
-  });
-
-  logger.info({
-    msg: 'Fila de revisão consultada',
-    reviewerId,
-    itemCount: documents.length,
-  });
-
-  return documents.map((doc) => ({
-    documentId: doc.id,
-    originalFilename: doc.originalFilename,
-    mimeType: doc.mimeType,
-    status: doc.status,
-    failureReason: doc.processingResult?.failureReason ?? null,
-    confidenceScore: doc.processingResult?.confidenceScore ?? null,
-    documentType: doc.processingResult?.documentType ?? null,
-    extractedFields:
-      (doc.processingResult?.extractedFields as Record<string, string> | null) ?? null,
-    suggestedFilename: doc.processingResult?.suggestedFilename ?? null,
-    storagePath: doc.storagePath,
-    createdAt: doc.createdAt.toISOString(),
-  }));
+  const items = await fetchReviewQueue(Math.min(options.limit, 50));
+  logger.info({ msg: 'Fila consultada', reviewerId: options.reviewerId, count: items.length });
+  return items;
 }
 
 /**
- * Submete a decisão de revisão de um documento.
+ * Processa a decisão de um revisor sobre um documento.
  *
- * Transições válidas:
- *   UNDER_REVIEW → APPROVED (revisor aprovou)
- *   UNDER_REVIEW → REJECTED (revisor rejeitou)
- *   UNDER_REVIEW → PENDING_PROCESSING (reprocessar)
+ * Transições válidas (todas a partir de `UNDER_REVIEW`):
+ * - `APPROVED` → `APPROVED`
+ * - `REJECTED` → `REJECTED`
+ * - `REPROCESS` → `PENDING_PROCESSING` (re-enfileira)
+ * - `MARKED_DUPLICATE` → `DUPLICATE`
+ *
+ * @param documentId - ID do documento a revisar
+ * @param input - Dados da revisão validados pelo schema
+ * @throws {NotFoundError} Se o documento não existir
+ * @throws {InvalidStatusTransitionError} Se o documento não estiver em UNDER_REVIEW
  */
 export async function submitReview(
   documentId: string,
   input: ReviewSubmitInput
 ): Promise<void> {
-  const document = await prisma.document.findUnique({
-    where: { id: documentId },
-  });
-
-  if (!document) {
-    throw new NotFoundError('Documento', documentId);
-  }
-
+  const document = await prisma.document.findUnique({ where: { id: documentId } });
+  if (!document) throw new NotFoundError('Documento', documentId);
   if (document.status !== 'UNDER_REVIEW') {
     throw new InvalidStatusTransitionError(document.status, input.action);
   }
 
-  const newStatus =
-    input.action === 'APPROVED'
-      ? 'APPROVED'
-      : input.action === 'REJECTED'
-      ? 'REJECTED'
-      : input.action === 'MARKED_DUPLICATE'
-      ? 'DUPLICATE'
-      : 'PENDING_PROCESSING'; // REPROCESS
+  const newStatus = resolveNewStatus(input.action);
 
-  await prisma.$transaction(async (tx) => {
-    // Atualizar campos corrigidos em processing_results (se informados)
-    if (input.correctedFields && Object.keys(input.correctedFields).length > 0) {
-      await tx.processingResult.update({
-        where: { documentId },
-        data: {
-          extractedFields: input.correctedFields,
-        },
-      });
-    }
-
-    // Registrar ação de revisão (auditoria completa)
-    await tx.reviewAction_.create({
-      data: {
-        documentId,
-        reviewerId: input.reviewerId,
-        action: input.action,
-        correctedFields: input.correctedFields,
-        notes: input.notes,
-      },
-    });
-
-    // Atualizar status do documento
-    await tx.document.update({
-      where: { id: documentId },
-      data: { status: newStatus },
-    });
-  });
-
-  logger.info({
-    msg: 'Revisão submetida',
+  await persistReviewAction({
     documentId,
-    action: input.action,
     reviewerId: input.reviewerId,
+    action: input.action,
+    correctedFields: input.correctedFields,
+    notes: input.notes,
     newStatus,
   });
 
-  // Se ação foi REPROCESS, re-enfileirar
-  if (input.action === 'REPROCESS') {
-    const { documentQueue } = await import('../../infra/queue/queue');
-    const doc = await prisma.document.findUnique({ where: { id: documentId } });
-    if (doc) {
-      // Remove jobId fixo no reprocessamento para não conflitar com o job anterior
-      await documentQueue.add('process-document', {
-        documentId: doc.id,
-        storagePath: doc.storagePath,
-        mimeType: doc.mimeType,
-        attemptNumber: 1,
-      });
-    }
-  }
+  logger.info({ msg: 'Revisão registrada', documentId, action: input.action });
+
+  if (input.action === 'REPROCESS') await requeue(documentId, document.storagePath, document.mimeType);
+}
+
+// ─── Helpers privados ─────────────────────────────────────────────────────────
+
+/** Mapeia ação do revisor para o novo status do documento. */
+function resolveNewStatus(
+  action: ReviewSubmitInput['action']
+): 'APPROVED' | 'REJECTED' | 'DUPLICATE' | 'PENDING_PROCESSING' {
+  const map = {
+    APPROVED: 'APPROVED',
+    REJECTED: 'REJECTED',
+    MARKED_DUPLICATE: 'DUPLICATE',
+    REPROCESS: 'PENDING_PROCESSING',
+  } as const;
+  return map[action];
+}
+
+/** Re-enfileira um documento para reprocessamento. */
+async function requeue(documentId: string, storagePath: string, mimeType: string) {
+  const { documentQueue } = await import('../../infra/queue/queue');
+  await documentQueue.add('process-document', { documentId, storagePath, mimeType, attemptNumber: 1 });
 }
