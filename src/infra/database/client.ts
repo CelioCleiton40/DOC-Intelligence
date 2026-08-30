@@ -8,25 +8,23 @@ declare global {
   var __prisma: PrismaClient | undefined;
 }
 
+// Prisma 5: logs via stdout para evitar conflitos de tipagem com $on
 const prisma: PrismaClient =
   global.__prisma ??
   new PrismaClient({
-    log: [
-      { level: 'warn', emit: 'event' },
-      { level: 'error', emit: 'event' },
-    ],
+    log:
+      process.env.NODE_ENV === 'development'
+        ? ['warn', 'error']
+        : ['error'],
   });
 
 if (process.env.NODE_ENV !== 'production') {
   global.__prisma = prisma;
 }
 
-prisma.$on('warn', (e) => {
-  logger.warn({ msg: 'Prisma warning', warning: e.message });
-});
-
-prisma.$on('error', (e) => {
-  logger.error({ msg: 'Prisma error', error: e.message });
+// Aviso de conexão — verificado no startup
+prisma.$connect().catch((err: Error) => {
+  logger.error({ msg: 'Falha ao conectar ao banco de dados', error: err.message });
 });
 
 export default prisma;
