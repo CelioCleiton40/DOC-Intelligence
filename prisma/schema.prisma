@@ -1,0 +1,109 @@
+// Este arquivo é gerado pelo Prisma — não edite manualmente.
+// Para regenerar: npx prisma generate
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum DocumentStatus {
+  UPLOADED           // Arquivo recebido, aguardando enfileiramento
+  DUPLICATE          // Hash idêntico a documento já existente
+  PENDING_PROCESSING // Na fila, aguardando worker
+  PROCESSING         // Worker está processando
+  APPROVED           // Processado com confiança >= threshold
+  UNDER_REVIEW       // Confiança < threshold ou falha do provider
+  REJECTED           // Documento inválido (decisão humana)
+  FAILED             // Falha irrecuperável (esgotou tentativas)
+}
+
+enum FailureReason {
+  LOW_CONFIDENCE   // IA respondeu, mas score abaixo do threshold
+  AI_UNAVAILABLE   // Provider não respondeu após max tentativas
+}
+
+enum ReviewAction {
+  APPROVED          // Supervisor aprovou resultado (com ou sem correções)
+  REJECTED          // Supervisor rejeitou o documento
+  REPROCESS         // Supervisor solicitou reprocessamento
+  MARKED_DUPLICATE  // Supervisor marcou como duplicata manual (mesmo papel, foto diferente)
+}
+
+enum ProcessingAttemptStatus {
+  SUCCESS
+  FAILED
+}
+
+// ─── Models ───────────────────────────────────────────────────────────────────
+
+model Document {
+  id               String         @id @default(uuid())
+  originalFilename String         @map("original_filename")
+  sha256Hash       String         @unique @map("sha256_hash")
+  mimeType         String         @map("mime_type")
+  fileSizeBytes    Int            @map("file_size_bytes")
+  storagePath      String         @map("storage_path")
+  status           DocumentStatus @default(UPLOADED)
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  // Relações
+  processingResult  ProcessingResult?
+  reviewActions     ReviewAction_[]
+  processingAttempts ProcessingAttempt[]
+
+  @@map("documents")
+}
+
+model ProcessingResult {
+  id                      String        @id @default(uuid())
+  documentId              String        @unique @map("document_id")
+  documentType            String?       @map("document_type")         // RG, CNH, CPF, etc.
+  extractedFields         Json?         @map("extracted_fields")      // Campos extraídos pelo provider
+  suggestedFilename       String?       @map("suggested_filename")    // Nome padronizado sugerido
+  confidenceScore         Float?        @map("confidence_score")      // 0.0–1.0
+  confidenceThresholdUsed Float?        @map("confidence_threshold_used") // Threshold em vigor na época — rastreável se mudar
+  failureReason           FailureReason? @map("failure_reason")       // null quando APPROVED
+  aiProvider              String        @map("ai_provider")           // "stub", "openai", etc.
+  aiModelVersion          String        @map("ai_model_version")      // Versão do modelo — ADR-003
+  promptVersion           String        @map("prompt_version")        // Versão do prompt — ADR-007
+  createdAt               DateTime      @default(now()) @map("created_at")
+
+  document Document @relation(fields: [documentId], references: [id])
+
+  @@map("processing_results")
+}
+
+model ReviewAction_ {
+  id              String       @id @default(uuid())
+  documentId      String       @map("document_id")
+  reviewerId      String       @map("reviewer_id")   // ID do revisor (sistema externo ou placeholder)
+  action          ReviewAction
+  correctedFields Json?        @map("corrected_fields") // Campos corrigidos pelo revisor
+  notes           String?
+  createdAt       DateTime     @default(now()) @map("created_at")
+
+  document Document @relation(fields: [documentId], references: [id])
+
+  @@map("review_actions")
+}
+
+model ProcessingAttempt {
+  id            String                  @id @default(uuid())
+  documentId    String                  @map("document_id")
+  attemptNumber Int                     @map("attempt_number")
+  status        ProcessingAttemptStatus
+  errorMessage  String?                 @map("error_message")
+  durationMs    Int?                    @map("duration_ms")
+  createdAt     DateTime                @default(now()) @map("created_at")
+
+  document Document @relation(fields: [documentId], references: [id])
+
+  @@map("processing_attempts")
+}
