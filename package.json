@@ -13,7 +13,8 @@
     "db:seed": "tsx src/infra/database/seed.ts",
     "lint": "eslint src --ext .ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@fastify/cors": "^9.0.1",
@@ -28,6 +29,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.5.4",
+    "@vitest/coverage-v8": "^2.1.9",
     "prisma": "^5.19.1",
     "tsx": "^4.19.1",
     "typescript": "^5.6.2",

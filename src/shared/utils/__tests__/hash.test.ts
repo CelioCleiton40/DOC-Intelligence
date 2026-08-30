@@ -9,7 +9,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { computeSHA256FromBuffer } from '../../utils/hash';
+import { Readable } from 'stream';
+import { computeSHA256FromBuffer, computeSHA256FromStream } from '../../utils/hash';
 
 describe('computeSHA256FromBuffer', () => {
   it('produz hash determinístico para o mesmo buffer', async () => {
@@ -63,3 +64,16 @@ describe('computeSHA256FromBuffer', () => {
     expect(hashPrimeiro).toBe(hashSegundo);
   });
 });
+
+describe('computeSHA256FromStream', () => {
+  it('calcula hash e buffer corretamente a partir de um Readable stream', async () => {
+    const data = 'conteudo-do-stream';
+    const stream = Readable.from([Buffer.from('conteudo-'), Buffer.from('do-stream')]);
+
+    const { hash, buffer } = await computeSHA256FromStream(stream);
+
+    expect(buffer.toString()).toBe(data);
+    expect(hash).toBe(await computeSHA256FromBuffer(Buffer.from(data)));
+  });
+});
+
