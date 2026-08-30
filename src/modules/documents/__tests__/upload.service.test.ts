@@ -41,9 +41,10 @@ import { documentQueue } from '../../../infra/queue/queue';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-/** Cria um arquivo simulado com conteúdo único para evitar colisões de hash. */
+/** Cria um arquivo simulado com conteúdo único e magic bytes autênticos. */
 function makeFile(name = 'doc.jpg', content = 'conteudo-unico', mime = 'image/jpeg') {
-  return { filename: name, mimetype: mime, buffer: Buffer.from(content) };
+  const prefix = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+  return { filename: name, mimetype: mime, buffer: Buffer.concat([prefix, Buffer.from(content)]) };
 }
 
 /** Documento Prisma mínimo para uso nos mocks. */

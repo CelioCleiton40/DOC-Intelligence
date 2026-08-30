@@ -1,8 +1,8 @@
 /**
- * @fileoverview Serviço de upload de documentos.
+ * @fileoverview Serviço de upload de documentos com defesa em profundidade e scanner.
  *
- * Orquestra o fluxo de recebimento: validação → hash → deduplicação →
- * persistência → enfileiramento. Cada passo é uma responsabilidade isolada.
+ * Pipeline: Validação de extensão/MIME -> Magic Bytes -> Scanner Anti-Malware
+ * -> Hash SHA-256 -> Deduplicação -> Persistência (Tenant/User) -> Enfileiramento.
  *
  * @module documents/upload.service
  */
@@ -13,11 +13,12 @@ import { storageAdapter } from '../../infra/storage/local-storage.adapter';
 import { documentQueue } from '../../infra/queue/queue';
 import { computeSHA256FromBuffer } from '../../shared/utils/hash';
 import { validateFile } from '../../shared/utils/file-validator';
-import { InvalidFileError } from '../../shared/errors/app.error';
-import logger from '../../shared/utils/logger';
+import { fileScanner } from '../../infra/security/file-scanner.factory';
+import { InvalidFileError, MalwareDetectedError } from '../../shared/errors/app.error';
+import { logSecurityEvent } from '../../shared/utils/security-logger';
 import type { BatchUploadResponseDTO, DocumentSummaryDTO } from '../../shared/types';
+import type { AuthenticatedUser } from '../../infra/security/jwt.config';
 
-/** Representa um arquivo recebido via multipart. */
 export interface UploadedFile {
   filename: string;
   mimetype: string;
@@ -25,51 +26,57 @@ export interface UploadedFile {
 }
 
 /**
- * Processa um lote de arquivos enviados pelo cliente.
- *
- * Para cada arquivo, o fluxo é:
- * 1. Valida MIME type e tamanho
- * 2. Calcula hash SHA-256 para deduplicação exata
- * 3. Se duplicata → retorna referência ao original sem processar
- * 4. Salva no storage e persiste metadados
- * 5. Enfileira para processamento pela IA
- *
- * @param files - Lista de arquivos recebidos no multipart
- * @returns Resultado do batch com status de cada arquivo
- * @throws {InvalidFileError} Se algum arquivo não passar na validação
+ * Processa um lote de arquivos enviados por usuário autenticado.
  */
 export async function processUploadBatch(
-  files: UploadedFile[]
+  files: UploadedFile[],
+  user?: AuthenticatedUser
 ): Promise<BatchUploadResponseDTO> {
   const batchId = `batch_${randomUUID().slice(0, 8)}`;
   const results: DocumentSummaryDTO[] = [];
 
   for (const file of files) {
-    const result = await processSingleFile(file);
+    const result = await processSingleFile(file, user);
     results.push(result);
   }
 
   return { batchId, documents: results };
 }
 
-/**
- * Processa um único arquivo do batch.
- * Valida → hash → dedup → salva → enfileira.
- *
- * @param file - Arquivo a processar
- * @returns Resumo do resultado para o cliente
- */
-async function processSingleFile(file: UploadedFile): Promise<DocumentSummaryDTO> {
-  validateOrThrow(file);
+async function processSingleFile(
+  file: UploadedFile,
+  user?: AuthenticatedUser
+): Promise<DocumentSummaryDTO> {
+  // 1. Validação de extensão, MIME declarado e Magic Bytes reais
+  const validation = validateFile(file.filename, file.mimetype, file.buffer.length, {
+    buffer: file.buffer,
+  });
+  if (!validation.valid) {
+    logSecurityEvent({ event: 'FILE_REJECTED', reason: validation.error, userId: user?.sub });
+    throw new InvalidFileError(validation.error ?? 'Arquivo inválido');
+  }
 
+  // 2. Varredura com scanner anti-malware
+  const scanResult = await fileScanner.scanBuffer(file.buffer, file.filename);
+  if (!scanResult.isSafe) {
+    logSecurityEvent({ event: 'FILE_REJECTED', reason: scanResult.threatName, userId: user?.sub });
+    throw new MalwareDetectedError(scanResult.threatName);
+  }
+
+  // 3. Deduplicação por hash SHA-256
   const sha256Hash = await computeSHA256FromBuffer(file.buffer);
   const duplicate = await documentsRepository.findByHash(sha256Hash);
 
   if (duplicate) {
-    logger.info({ msg: 'Duplicata detectada', originalId: duplicate.id });
-    return { documentId: duplicate.id, status: 'DUPLICATE', duplicate: true, originalDocumentId: duplicate.id };
+    return {
+      documentId: duplicate.id,
+      status: 'DUPLICATE',
+      duplicate: true,
+      originalDocumentId: duplicate.id,
+    };
   }
 
+  // 4. Armazenamento e persistência isolada por tenant e usuário
   const storagePath = await storageAdapter.save(file.buffer, file.filename, file.mimetype);
   const document = await documentsRepository.create({
     originalFilename: file.filename,
@@ -77,31 +84,23 @@ async function processSingleFile(file: UploadedFile): Promise<DocumentSummaryDTO
     mimeType: file.mimetype,
     fileSizeBytes: file.buffer.length,
     storagePath,
+    tenantId: user?.tenantId ?? 'default-tenant',
+    createdById: user?.sub ?? 'anonymous',
   });
 
   await documentsRepository.updateStatus(document.id, 'PENDING_PROCESSING');
   await enqueueDocument(document.id, storagePath, file.mimetype);
 
-  logger.info({ msg: 'Documento enfileirado', documentId: document.id });
+  logSecurityEvent({
+    event: 'DOCUMENT_UPLOADED',
+    userId: user?.sub,
+    tenantId: user?.tenantId,
+    resourceId: document.id,
+  });
+
   return { documentId: document.id, status: 'PENDING_PROCESSING', duplicate: false };
 }
 
-/**
- * Valida o arquivo e lança erro tipado se inválido.
- * Garante que erros de validação sejam capturados como `InvalidFileError`.
- */
-function validateOrThrow(file: UploadedFile): void {
-  const validation = validateFile(file.filename, file.mimetype, file.buffer.length);
-  if (!validation.valid) {
-    throw new InvalidFileError(validation.error ?? 'Arquivo inválido');
-  }
-}
-
-/**
- * Enfileira um documento para processamento assíncrono.
- * Usa o `documentId` como `jobId` para idempotência — o BullMQ
- * ignora o enfileiramento se o job já existir com esse ID.
- */
 async function enqueueDocument(
   documentId: string,
   storagePath: string,
@@ -110,6 +109,6 @@ async function enqueueDocument(
   await documentQueue.add(
     'process-document',
     { documentId, storagePath, mimeType, attemptNumber: 1 },
-    { jobId: `doc-${documentId}` } // idempotência
+    { jobId: `doc-${documentId}` }
   );
 }

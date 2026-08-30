@@ -1,44 +1,71 @@
 /**
- * @fileoverview Serviço de consulta de documentos.
+ * @fileoverview Serviço de consulta de documentos com proteção estrita contra BOLA/IDOR.
  *
- * Responsável por busca individual e listagem paginada de documentos
- * com seus resultados de processamento.
+ * Aplica autorização em nível de objeto diretamente na query do banco:
+ * - ATTENDANT: acessa apenas documentos do seu próprio tenant e criados por si mesmo.
+ * - REVIEWER / ADMIN: acessam documentos do tenant.
+ * Tentativas de acesso não autorizado retornam 404 (sem vazar existência).
  *
  * @module documents/query.service
  */
 
 import { documentsRepository } from './documents.repository';
 import { NotFoundError } from '../../shared/errors/app.error';
-import type {
-  DocumentDetailDTO,
-  PaginatedResponseDTO,
-} from '../../shared/types';
+import { logSecurityEvent } from '../../shared/utils/security-logger';
+import type { DocumentDetailDTO, PaginatedResponseDTO } from '../../shared/types';
 import type { ListDocumentsQuery } from './documents.schema';
 import type { DocumentStatus } from '@prisma/client';
+import type { AuthenticatedUser } from '../../infra/security/jwt.config';
 
 /**
- * Busca um documento por ID com o resultado de processamento associado.
- *
- * @param id - UUID do documento
- * @returns DTO completo do documento com resultado de processamento
- * @throws {NotFoundError} Se o documento não existir
+ * Busca documento aplicando isolamento de tenant e usuário (Anti-BOLA).
  */
-export async function getDocumentById(id: string): Promise<DocumentDetailDTO> {
-  const document = await documentsRepository.findById(id);
-  if (!document) throw new NotFoundError('Documento', id);
+export async function getDocumentById(
+  id: string,
+  user?: AuthenticatedUser
+): Promise<DocumentDetailDTO> {
+  const isPrivileged = user?.role === 'ADMIN' || user?.role === 'REVIEWER';
+  const filter = {
+    tenantId: user?.tenantId,
+    createdById: isPrivileged ? undefined : user?.sub,
+  };
+
+  const document = await documentsRepository.findById(id, filter);
+
+  if (!document) {
+    logSecurityEvent({
+      event: 'ACCESS_DENIED',
+      userId: user?.sub,
+      tenantId: user?.tenantId,
+      resourceId: id,
+      reason: 'BOLA protection: recurso inexistente ou não pertencente ao usuário/tenant',
+    });
+    // Política consistente: 404 para não confirmar a existência do recurso a terceiros
+    throw new NotFoundError('Documento', id);
+  }
+
+  logSecurityEvent({
+    event: 'DOCUMENT_ACCESSED',
+    userId: user?.sub,
+    tenantId: user?.tenantId,
+    resourceId: id,
+  });
+
   return toDocumentDetailDTO(document);
 }
 
 /**
- * Lista documentos com filtro opcional de status e paginação.
- *
- * @param query - Filtros e parâmetros de paginação validados pelo schema
- * @returns Lista paginada de documentos com metadados de paginação
+ * Lista documentos filtrados pelo escopo do usuário autenticado.
  */
 export async function listDocuments(
-  query: ListDocumentsQuery
+  query: ListDocumentsQuery,
+  user?: AuthenticatedUser
 ): Promise<PaginatedResponseDTO<DocumentDetailDTO>> {
+  const isPrivileged = user?.role === 'ADMIN' || user?.role === 'REVIEWER';
+
   const { data, total } = await documentsRepository.listDocuments({
+    tenantId: user?.tenantId,
+    createdById: isPrivileged ? undefined : user?.sub,
     status: query.status as DocumentStatus | undefined,
     page: query.page,
     limit: query.limit,
@@ -61,12 +88,6 @@ type DocumentWithResult = NonNullable<
   Awaited<ReturnType<typeof documentsRepository.findById>>
 >;
 
-/**
- * Converte o modelo Prisma para o DTO de resposta da API.
- * Não expõe o `storagePath` interno nem outros campos de infraestrutura.
- *
- * @param doc - Documento com relação `processingResult` carregada
- */
 function toDocumentDetailDTO(doc: DocumentWithResult): DocumentDetailDTO {
   return {
     id: doc.id,

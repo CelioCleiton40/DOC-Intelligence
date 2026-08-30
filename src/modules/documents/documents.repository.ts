@@ -18,18 +18,29 @@ export class DocumentsRepository {
     mimeType: string;
     fileSizeBytes: number;
     storagePath: string;
+    tenantId?: string;
+    createdById?: string;
   }) {
     return prisma.document.create({
       data: {
         ...data,
+        tenantId: data.tenantId ?? 'default-tenant',
+        createdById: data.createdById ?? 'system',
         status: 'UPLOADED',
       },
     });
   }
 
-  async findById(id: string) {
-    return prisma.document.findUnique({
-      where: { id },
+  async findById(
+    id: string,
+    filter?: { tenantId?: string; createdById?: string }
+  ) {
+    const where: Record<string, unknown> = { id };
+    if (filter?.tenantId) where.tenantId = filter.tenantId;
+    if (filter?.createdById) where.createdById = filter.createdById;
+
+    return prisma.document.findFirst({
+      where,
       include: { processingResult: true },
     });
   }
@@ -42,12 +53,18 @@ export class DocumentsRepository {
   }
 
   async listDocuments(options: {
+    tenantId?: string;
+    createdById?: string;
     status?: DocumentStatus;
     page: number;
     limit: number;
   }) {
-    const { status, page, limit } = options;
-    const where = status ? { status } : {};
+    const { tenantId, createdById, status, page, limit } = options;
+    const where: Record<string, unknown> = {};
+    if (tenantId) where.tenantId = tenantId;
+    if (createdById) where.createdById = createdById;
+    if (status) where.status = status;
+
     const skip = (page - 1) * limit;
 
     const [data, total] = await prisma.$transaction([

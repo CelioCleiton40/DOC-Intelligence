@@ -72,9 +72,28 @@ export class ReviewConflictError extends AppError {
 
 /** Erro de autenticação. */
 export class UnauthorizedError extends AppError {
-  constructor() {
-    super('Não autorizado', 401, 'UNAUTHORIZED');
+  constructor(message = 'Não autorizado') {
+    super(message, 401, 'UNAUTHORIZED');
     this.name = 'UnauthorizedError';
     Object.setPrototypeOf(this, UnauthorizedError.prototype);
   }
 }
+
+/** Erro de autorização / permissão insuficiente (RBAC). */
+export class ForbiddenError extends AppError {
+  constructor(message = 'Acesso negado: privilégios insuficientes') {
+    super(message, 403, 'FORBIDDEN');
+    this.name = 'ForbiddenError';
+    Object.setPrototypeOf(this, ForbiddenError.prototype);
+  }
+}
+
+/** Arquivo rejeitado pelo scanner de malware. */
+export class MalwareDetectedError extends AppError {
+  constructor(details = 'Ameaça detectada no arquivo') {
+    super(`Arquivo rejeitado por segurança: ${details}`, 422, 'MALWARE_DETECTED');
+    this.name = 'MalwareDetectedError';
+    Object.setPrototypeOf(this, MalwareDetectedError.prototype);
+  }
+}
+

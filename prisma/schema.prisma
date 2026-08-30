@@ -49,6 +49,8 @@ model Document {
   mimeType         String         @map("mime_type")
   fileSizeBytes    Int            @map("file_size_bytes")
   storagePath      String         @map("storage_path")
+  tenantId         String         @default("default-tenant") @map("tenant_id")
+  createdById      String         @default("system") @map("created_by_id")
   status           DocumentStatus @default(UPLOADED)
   createdAt        DateTime       @default(now()) @map("created_at")
   updatedAt        DateTime       @updatedAt @map("updated_at")
@@ -58,6 +60,8 @@ model Document {
   reviewActions     ReviewAction_[]
   processingAttempts ProcessingAttempt[]
 
+  @@index([tenantId])
+  @@index([tenantId, createdById])
   @@map("documents")
 }
 

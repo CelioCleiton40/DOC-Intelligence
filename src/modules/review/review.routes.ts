@@ -1,16 +1,24 @@
-import type { FastifyInstance } from 'fastify';
-import {
-  getReviewQueueHandler,
-  submitReviewHandler,
-} from './review.controller';
-
 /**
- * Rotas do módulo de revisão humana.
+ * @fileoverview Rotas da fila de revisão humana com autenticação e RBAC.
  *
- * GET   /review/queue            — lista documentos disponíveis para revisão
- * PATCH /review/:documentId      — submete decisão de revisão
+ * @module review/review.routes
  */
-export async function reviewRoutes(fastify: FastifyInstance) {
-  fastify.get('/queue', getReviewQueueHandler);
-  fastify.patch('/:documentId', submitReviewHandler);
+
+import type { FastifyInstance } from 'fastify';
+import { getReviewQueueHandler, submitReviewHandler } from './review.controller';
+import { authenticateJwt, requireRole } from '../../infra/security/auth.middleware';
+
+export async function reviewRoutes(app: FastifyInstance): Promise<void> {
+  // Apenas REVIEWER e ADMIN podem acessar a fila ou submeter revisões
+  app.get(
+    '/queue',
+    { preHandler: [authenticateJwt, requireRole(['REVIEWER', 'ADMIN'])] },
+    getReviewQueueHandler
+  );
+
+  app.patch(
+    '/:documentId',
+    { preHandler: [authenticateJwt, requireRole(['REVIEWER', 'ADMIN'])] },
+    submitReviewHandler
+  );
 }

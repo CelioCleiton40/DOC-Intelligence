@@ -20,6 +20,8 @@ export interface FileValidationResult {
   error?: string;
 }
 
+import { validateMagicBytes } from './magic-bytes';
+
 export function validateFile(
   filename: string,
   mimeType: string,
@@ -27,6 +29,7 @@ export function validateFile(
   options?: {
     allowedMimeTypes?: string[];
     maxFileSizeBytes?: number;
+    buffer?: Buffer;
   }
 ): FileValidationResult {
   const allowedMimes =
@@ -40,6 +43,10 @@ export function validateFile(
     (process.env.MAX_FILE_SIZE_BYTES
       ? parseInt(process.env.MAX_FILE_SIZE_BYTES, 10)
       : MAX_FILE_SIZE_DEFAULT);
+
+  if (!filename || filename.trim().length === 0) {
+    return { valid: false, error: 'Nome de arquivo inválido' };
+  }
 
   if (!allowedMimes.includes(mimeType)) {
     return {
@@ -55,8 +62,12 @@ export function validateFile(
     };
   }
 
-  if (!filename || filename.trim().length === 0) {
-    return { valid: false, error: 'Nome de arquivo inválido' };
+  // Validação em profundidade: Magic Bytes (assinatura binária real)
+  if (options?.buffer) {
+    const magicValidation = validateMagicBytes(options.buffer, mimeType);
+    if (!magicValidation.valid) {
+      return { valid: false, error: magicValidation.error };
+    }
   }
 
   return { valid: true };

@@ -25,7 +25,8 @@ function makeUnderReviewDoc(id = 'doc-under-review') {
   return { id, status: 'UNDER_REVIEW', storagePath: '2026/08/30/doc.jpg', mimeType: 'image/jpeg' };
 }
 
-const baseInput = { reviewerId: 'revisor_01', action: 'APPROVED' as const };
+const baseInput = { action: 'APPROVED' as const };
+const mockUser = { sub: 'revisor_01', role: 'REVIEWER' as const, tenantId: 'tenant-alpha' };
 
 describe('submitReview', () => {
   beforeEach(() => {
@@ -35,7 +36,7 @@ describe('submitReview', () => {
 
   it('documento não encontrado → lança NotFoundError', async () => {
     (prisma.document.findUnique as Mock).mockResolvedValue(null);
-    await expect(submitReview('id-inexistente', baseInput)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(submitReview('id-inexistente', baseInput, mockUser)).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it('documento com status diferente de UNDER_REVIEW → lança InvalidStatusTransitionError', async () => {
@@ -43,21 +44,21 @@ describe('submitReview', () => {
       ...makeUnderReviewDoc(),
       status: 'APPROVED',
     });
-    await expect(submitReview('doc-id', baseInput)).rejects.toBeInstanceOf(InvalidStatusTransitionError);
+    await expect(submitReview('doc-id', baseInput, mockUser)).rejects.toBeInstanceOf(InvalidStatusTransitionError);
   });
 
   it('ação APPROVED → persiste com newStatus APPROVED', async () => {
-    await submitReview('doc-id', { reviewerId: 'revisor_01', action: 'APPROVED' });
+    await submitReview('doc-id', { action: 'APPROVED' }, mockUser);
     expect(persistReviewAction).toHaveBeenCalledWith(expect.objectContaining({ newStatus: 'APPROVED' }));
   });
 
   it('ação REJECTED → persiste com newStatus REJECTED', async () => {
-    await submitReview('doc-id', { reviewerId: 'revisor_01', action: 'REJECTED' });
+    await submitReview('doc-id', { action: 'REJECTED' }, mockUser);
     expect(persistReviewAction).toHaveBeenCalledWith(expect.objectContaining({ newStatus: 'REJECTED' }));
   });
 
   it('ação MARKED_DUPLICATE → persiste com newStatus DUPLICATE', async () => {
-    await submitReview('doc-id', { reviewerId: 'revisor_01', action: 'MARKED_DUPLICATE' });
+    await submitReview('doc-id', { action: 'MARKED_DUPLICATE' }, mockUser);
     expect(persistReviewAction).toHaveBeenCalledWith(expect.objectContaining({ newStatus: 'DUPLICATE' }));
   });
 
@@ -65,37 +66,37 @@ describe('submitReview', () => {
     vi.doMock('../../../infra/queue/queue', () => ({
       documentQueue: { add: vi.fn().mockResolvedValue(undefined) },
     }));
-    await submitReview('doc-id', { reviewerId: 'revisor_01', action: 'REPROCESS' });
+    await submitReview('doc-id', { action: 'REPROCESS' }, mockUser);
     expect(persistReviewAction).toHaveBeenCalledWith(expect.objectContaining({ newStatus: 'PENDING_PROCESSING' }));
   });
 
   it('correctedFields é passado para persistReviewAction', async () => {
     const correctedFields = { nome: 'Nome Corrigido', rg: '9.999.999' };
-    await submitReview('doc-id', { reviewerId: 'revisor_01', action: 'APPROVED', correctedFields });
+    await submitReview('doc-id', { action: 'APPROVED', correctedFields }, mockUser);
     expect(persistReviewAction).toHaveBeenCalledWith(expect.objectContaining({ correctedFields }));
   });
 
-  it('reviewerId é registrado na ação de revisão (auditoria)', async () => {
-    await submitReview('doc-id', { reviewerId: 'revisor_supervisor', action: 'APPROVED' });
+  it('reviewerId do usuário autenticado é registrado na auditoria', async () => {
+    const supervisorUser = { sub: 'revisor_supervisor', role: 'REVIEWER' as const, tenantId: 'tenant-alpha' };
+    await submitReview('doc-id', { action: 'APPROVED' }, supervisorUser);
     expect(persistReviewAction).toHaveBeenCalledWith(expect.objectContaining({ reviewerId: 'revisor_supervisor' }));
   });
 });
 
 describe('getReviewQueue', () => {
   it('delega para fetchReviewQueue com o limite correto', async () => {
-    await getReviewQueue({ limit: 10, reviewerId: 'revisor_01' });
+    await getReviewQueue({ limit: 10, user: mockUser });
     expect(fetchReviewQueue).toHaveBeenCalledWith(10);
   });
 
   it('limita a 50 itens mesmo se limit for maior', async () => {
-    await getReviewQueue({ limit: 999, reviewerId: 'revisor_01' });
+    await getReviewQueue({ limit: 999, user: mockUser });
     expect(fetchReviewQueue).toHaveBeenCalledWith(50);
   });
 
   it('retorna array vazio quando fila está vazia', async () => {
     (fetchReviewQueue as Mock).mockResolvedValue([]);
-    const result = await getReviewQueue({ limit: 10, reviewerId: 'revisor_01' });
+    const result = await getReviewQueue({ limit: 10, user: mockUser });
     expect(result).toEqual([]);
   });
 });
-

@@ -16,11 +16,6 @@ import logger from '../../shared/utils/logger';
 
 /**
  * `POST /documents/upload`
- *
- * Recebe um ou mais arquivos via multipart e inicia o fluxo de
- * upload → deduplicação → enfileiramento.
- *
- * @returns 201 com `batchId` e status de cada arquivo
  */
 export async function uploadDocumentsHandler(
   request: FastifyRequest,
@@ -33,7 +28,7 @@ export async function uploadDocumentsHandler(
   }
 
   try {
-    const result = await processUploadBatch(files);
+    const result = await processUploadBatch(files, request.user);
     return reply.status(201).send(result);
   } catch (error) {
     return handleError(error, reply);
@@ -42,13 +37,9 @@ export async function uploadDocumentsHandler(
 
 /**
  * `GET /documents/:id`
- *
- * Retorna o documento com o resultado de processamento associado.
- *
- * @returns 200 com `DocumentDetailDTO` ou 404 se não encontrado
  */
 export async function getDocumentHandler(
-  request: FastifyRequest<{ Params: { id: string } }>,
+  request: FastifyRequest,
   reply: FastifyReply
 ): Promise<void> {
   const parsed = DocumentIdParamSchema.safeParse(request.params);
@@ -57,7 +48,7 @@ export async function getDocumentHandler(
   }
 
   try {
-    const document = await getDocumentById(parsed.data.id);
+    const document = await getDocumentById(parsed.data.id, request.user);
     return reply.status(200).send(document);
   } catch (error) {
     return handleError(error, reply);
@@ -66,10 +57,6 @@ export async function getDocumentHandler(
 
 /**
  * `GET /documents?status=&page=&limit=`
- *
- * Lista documentos com filtro opcional de status e paginação.
- *
- * @returns 200 com lista paginada de `DocumentDetailDTO`
  */
 export async function listDocumentsHandler(
   request: FastifyRequest,
@@ -81,7 +68,7 @@ export async function listDocumentsHandler(
   }
 
   try {
-    const result = await listDocuments(parsed.data);
+    const result = await listDocuments(parsed.data, request.user);
     return reply.status(200).send(result);
   } catch (error) {
     return handleError(error, reply);
@@ -90,7 +77,6 @@ export async function listDocumentsHandler(
 
 // ─── Helpers privados ─────────────────────────────────────────────────────────
 
-/** Extrai todos os arquivos do multipart da requisição. */
 async function extractFiles(request: FastifyRequest) {
   const parts = request.parts();
   const files: Array<{ filename: string; mimetype: string; buffer: Buffer }> = [];
@@ -104,10 +90,6 @@ async function extractFiles(request: FastifyRequest) {
   return files;
 }
 
-/**
- * Converte erros tipados em respostas HTTP.
- * Erros não esperados geram 500 sem vazar detalhes internos.
- */
 function handleError(error: unknown, reply: FastifyReply): void {
   if (error instanceof AppError) {
     reply.status(error.statusCode).send({ error: error.code, message: error.message });
