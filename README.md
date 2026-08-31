@@ -8,32 +8,50 @@
 
 ---
 
-## Sumário
+## Objetivo da Entrega
 
-- [Visão Geral](#visão-geral)
-- [Matriz de Segurança OWASP API Top 10](#matriz-de-segurança-owasp-api-top-10)
-- [Fatos do Ambiente e Tratamento Arquitetural](#fatos-do-ambiente-e-tratamento-arquitetural)
-- [Arquitetura e Princípios de Clean Code](#arquitetura-e-princípios-de-clean-code)
-- [Documentação Interativa (Swagger / OpenAPI 3.0)](#documentação-interativa-swagger--openapi-30)
-- [Pré-requisitos](#pré-requisitos)
-- [Instalação e Execução](#instalação-e-execução)
-- [Executando os Testes e CI/CD](#executando-os-testes-e-cicd)
-- [Endpoints da API e Exemplos de Uso](#endpoints-da-api-e-exemplos-de-uso)
-- [Registro de Decisões de Arquitetura (ADRs)](#registro-de-decisões-de-arquitetura-adrs)
+Esta implementação não pretende ser o produto monolítico final com todos os canais periféricos. Ela implementa uma **fatia vertical completa, profunda e honesta da Trilha A (Back-end)**, escolhida para demonstrar com excelência o fluxo de **ingestão segura → validação binária → enfileiramento assíncrono → inferência de IA desacoplada → thresholding versionado → persistência relacional → esteira de revisão com locking concorrente → consulta REST com segurança e métricas**.
+
+📄 **[Carta de Fechamento da Entrega (CARTA-DE-FECHAMENTO.md)](file:///c:/Users/cleit/OneDrive/%C3%81rea%20de%20Trabalho/testelamark/DOC-Intelligence/CARTA-DE-FECHAMENTO.md)**  
+📊 **[Matriz de Escopo e Limites da Fatia (docs/SCOPE.md)](file:///c:/Users/cleit/OneDrive/%C3%81rea%20de%20Trabalho/testelamark/DOC-Intelligence/docs/SCOPE.md)**  
+🤖 **[Registro do Uso de IA & Correções (docs/08-ai-usage.md)](file:///c:/Users/cleit/OneDrive/%C3%81rea%20de%20Trabalho/testelamark/DOC-Intelligence/docs/08-ai-usage.md)**  
+📜 **[Histórico Completo de Prompts de Engenharia (prompts/history/)](file:///c:/Users/cleit/OneDrive/%C3%81rea%20de%20Trabalho/testelamark/DOC-Intelligence/prompts/history/)**  
 
 ---
 
-## Visão Geral
+## Estrutura da Documentação do Projeto
+
+```
+docs/
+├── 00-problema-e-escopo.md            # Contexto do escritório, dores e escopo da fatia
+├── 01-requisitos.md                  # Requisitos funcionais e não funcionais
+├── 02-casos-de-uso.md                # Atores e fluxos detalhados (UC01 a UC05)
+├── 03-contrato-da-api.md             # Especificação REST, DTOs e OpenAPI
+├── 04-arquitetura.md                 # Arquitetura em camadas e padrões de projeto
+├── 05-fluxo-de-processamento.md      # Diagramas de estado e pipeline de dados
+├── 06-dados-e-persistencia.md        # Modelo relacional PostgreSQL e SKIP LOCKED
+├── 07-riscos-e-nao-feito.md          # Matriz de riscos e limitações conscientes
+├── 08-ai-usage.md                    # Registro do uso de IA, erros do agente e correções
+├── 09-test-strategy.md               # Pirâmide de testes e testes adversariais
+├── SCOPE.md                          # Matriz executiva de escopo
+└── adrs/                             # 11 Registros de Decisão de Arquitetura (ADR-001 a 011)
+```
+
+---
+
+## Visão Geral da Arquitetura
 
 O **DOC Intelligence** é um serviço back-end para automatizar a ingestão de documentos (imagens e PDFs) recebidos por múltiplos canais (WhatsApp, e-mail, presencial), com classificação, extração de dados via IA, deduplicação exata por hash e fila de conferência humana com locking pessimista.
 
-O sistema possui uma camada rigorosa de **blindagem de segurança** baseada no **OWASP API Security Top 10**:
+O sistema possui uma camada rigorosa de **blindagem de segurança por design**:
 - **Autenticação JWT Minimalista**: Tokens assinados com `sub`, `role` e `tenantId`, validade curta (`15m`), sem exposição de PII.
 - **Autorização RBAC Estrita**: Papéis `ATTENDANT`, `REVIEWER` e `ADMIN` com restrições por rota.
-- **Proteção Anti-BOLA/IDOR no Banco**: Consultas filtradas por `tenantId` e `createdById` direto no SQL. Tentativas não autorizadas retornam `404 Not Found` (sem confirmar a existência do recurso a terceiros).
+- **Proteção Anti-BOLA/IDOR no Banco**: Consultas filtradas por `tenantId` e `createdById` direto no SQL. Tentativas não autorizadas retornam `404 Not Found`.
 - **Defesa em Profundidade no Upload**: Validação de extensão → MIME declarado → **Magic Bytes binários reais** (JPEG, PNG, PDF, WebP) → **Abstração de Antivírus (`FileScanner`)**.
-- **Rate Limiting Contextual**: Limitação por `userId` (autenticado) ou `IP` (anônimo), com cotas estritas para upload (10/min).
+- **Rate Limiting Contextual**: Limitação por `userId` (autenticado) ou `IP` (anônimo), com cotas estritas para upload.
+- **Provider Pattern de IA**: Suporte a `StubAIProvider` (testes offline e determinísticos) e `OpenAICompatibleAIProvider` (NVIDIA NIM / OpenAI).
 - **Contrato OpenAPI 3.0 / Swagger UI**: Documentação viva em `/docs` com schemas, respostas padronizadas e autenticação Bearer.
+
 
 ---
 

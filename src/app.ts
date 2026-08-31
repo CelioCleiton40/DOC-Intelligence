@@ -19,6 +19,7 @@ import { swaggerOptions, swaggerUiOptions } from './infra/swagger/swagger.config
 import { documentRoutes } from './modules/documents/documents.routes';
 import { reviewRoutes } from './modules/review/review.routes';
 import { monitoringRoutes } from './modules/monitoring/monitoring.routes';
+import { frontendRoutes } from './modules/frontend/frontend.routes';
 import { AppError } from './shared/errors/app.error';
 import { logSecurityEvent } from './shared/utils/security-logger';
 import logger from './shared/utils/logger';
@@ -94,6 +95,7 @@ export async function buildApp() {
   await app.register(documentRoutes, { prefix: '/documents' });
   await app.register(reviewRoutes, { prefix: '/review' });
   await app.register(monitoringRoutes, { prefix: '/monitoring' });
+  await app.register(frontendRoutes);
 
   // ─── Global Error Handler ────────────────────────────────────────────────────
   app.setErrorHandler((error, request, reply) => {

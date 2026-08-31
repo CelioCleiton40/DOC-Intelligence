@@ -1,34 +1,19 @@
-# Histórico de Prompts do Agente
+# Histórico de Prompts do Agente de Engenharia
 
-Este diretório contém os prompts enviados ao agente, na íntegra e em ordem cronológica.
-Exigência do enunciado: "os prompts, na íntegra e em ordem, num diretório do repositório — como foram escritos, não reescritos depois para ficarem bonitos".
+Este diretório contém os prompts reais enviados ao agente de IA durante o ciclo de desenvolvimento do **DOC Intelligence**, preservados na íntegra e em ordem cronológica estrita, conforme exigido pelo enunciado do desafio:
 
----
-
-## 001 — Prompt inicial (2026-08-30)
-
-Conteúdo: enunciado completo do desafio + descrição da arquitetura + solicitação de plano de implementação.
-
-O prompt incluiu:
-- Especificação completa do produto (5 comportamentos-alvo)
-- Fatos do ambiente (a–g)
-- Escolha de trilha (A ou B)
-- Tamanho da entrega esperado
-- Arquivos já existentes no repositório: `docs/archit/architecture.md` e `docs/adrs/ADR-001-database.md`
-
-Ver texto completo no histórico de conversa da ferramenta.
+> *"os prompts, na íntegra e em ordem, num diretório do repositório — como foram escritos, não reescritos depois para ficarem bonitos."*
 
 ---
 
-## 002 — Aprovação do plano v2 (2026-08-30)
+## Índice Cronológico de Prompts
 
-O desenvolvedor revisou o plano v1 gerado pelo agente, identificou as inconsistências (ver AGENTS.md), e enviou o plano v2 corrigido como prompt de aprovação. O plano v2 incluía:
+1. 📄 **[001-prompt-inicial-arquitetura.md](file:///c:/Users/cleit/OneDrive/%C3%81rea%20de%20Trabalho/testelamark/DOC-Intelligence/prompts/history/001-prompt-inicial-arquitetura.md)**
+   - **Objetivo**: Apresentação do enunciado completo, restrições do ambiente (a–g), escolha da Trilha A e solicitação do plano arquitetural v1.
+2. 📄 **[002-revisao-e-plano-v2.md](file:///c:/Users/cleit/OneDrive/%C3%81rea%20de%20Trabalho/testelamark/DOC-Intelligence/prompts/history/002-revisao-e-plano-v2.md)**
+   - **Objetivo**: Crítica do desenvolvedor sobre as 4 falhas conceituais do plano v1 do agente (locking pessimista, threshold versionado, sigilo OAB e `failure_reason`), solicitando o plano v2 corrigido.
+3. 📄 **[003-implementacao-fatia-vertical.md](file:///c:/Users/cleit/OneDrive/%C3%81rea%20de%20Trabalho/testelamark/DOC-Intelligence/prompts/history/003-implementacao-fatia-vertical.md)**
+   - **Objetivo**: Instruções de implementação da fatia vertical (Prisma, BullMQ, Provider Pattern, Deduplicação SHA-256, SKIP LOCKED e rotas Fastify).
+4. 📄 **[004-seguranca-robustez-e-testes.md](file:///c:/Users/cleit/OneDrive/%C3%81rea%20de%20Trabalho/testelamark/DOC-Intelligence/prompts/history/004-seguranca-robustez-e-testes.md)**
+   - **Objetivo**: Blindagem adversarial, proteção Anti-BOLA, RBAC estrito, redação de PII nos logs Pino e suíte de testes de integração.
 
-- Correção terminológica: locking pessimista (não otimista) no ADR-005
-- ADR-007 novo: threshold configurável e versionado
-- ADR-008 novo: sigilo profissional OAB + LGPD
-- Campo `failure_reason` adicionado ao schema
-- Endpoint `GET /monitoring/queue-health`
-- Confirmação das decisões fechadas: Trilha A, storage local, auth placeholder
-
-Após o envio do plano v2 corrigido, o agente iniciou a execução.

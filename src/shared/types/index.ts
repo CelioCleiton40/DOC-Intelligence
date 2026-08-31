@@ -10,6 +10,9 @@ export type DocumentType =
   | 'CPF'
   | 'COMPROVANTE_RESIDENCIA'
   | 'CONTRACHEQUE'
+  | 'PROCURACAO'
+  | 'CONTRATO_HONORARIOS'
+  | 'OUTROS'
   | 'DESCONHECIDO';
 
 export interface ExtractedFields {

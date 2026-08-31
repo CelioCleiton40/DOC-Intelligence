@@ -1,5 +1,6 @@
 import type { AIProvider } from './ai.provider.interface';
 import { StubAIProvider } from './ai.stub.provider';
+import { OpenAICompatibleAIProvider } from './ai.openai-compatible.provider';
 import logger from '../../shared/utils/logger';
 
 /**
@@ -10,13 +11,13 @@ import logger from '../../shared/utils/logger';
  * Nenhum outro módulo é tocado — ver ADR-003.
  *
  * Providers disponíveis:
- *   stub   — dublê para MVP (padrão)
- *   openai — a implementar na Fase 2
- *   gemini — a implementar na Fase 2
- *   claude — a implementar na Fase 2
+ *   stub              — dublê determinístico para testes e offline (padrão)
+ *   nvidia            — NVIDIA NIM API (OpenAI Compatible) com Llama 3.1 70B
+ *   openai            — OpenAI API padrão
+ *   openai-compatible — Qualquer endpoint compatível com OpenAI (Groq, Ollama, vLLM)
  */
 export function createAIProvider(): AIProvider {
-  const providerName = process.env.AI_PROVIDER ?? 'stub';
+  const providerName = (process.env.AI_PROVIDER || 'stub').toLowerCase();
 
   logger.info({ msg: 'Inicializando AI provider', provider: providerName });
 
@@ -24,13 +25,10 @@ export function createAIProvider(): AIProvider {
     case 'stub':
       return new StubAIProvider();
 
-    // Fase 2: descomentar e implementar
-    // case 'openai':
-    //   return new OpenAIProvider();
-    // case 'gemini':
-    //   return new GeminiProvider();
-    // case 'claude':
-    //   return new ClaudeProvider();
+    case 'nvidia':
+    case 'openai':
+    case 'openai-compatible':
+      return new OpenAICompatibleAIProvider();
 
     default:
       logger.warn({
@@ -42,3 +40,4 @@ export function createAIProvider(): AIProvider {
 
 // Instância singleton — criada uma vez no boot do worker
 export const aiProvider: AIProvider = createAIProvider();
+

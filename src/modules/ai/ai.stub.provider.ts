@@ -95,6 +95,18 @@ export class StubAIProvider implements AIProvider {
         salario_bruto: 'R$ 4.500,00',
         salario_liquido: 'R$ 3.712,40',
       },
+      PROCURACAO: {
+        outorgante: 'Mariana Silva',
+        outorgado: 'Dr. Lamarck Advogado',
+        poderes: 'Ad Judicia et Extra',
+        data_emissao: '2026-08-01',
+      },
+      CONTRATO_HONORARIOS: {
+        contratante: 'Mariana Silva',
+        contratado: 'Escritório Lamarck & Associados',
+        valor_honorarios: 'R$ 5.000,00',
+      },
+      OUTROS: {},
       DESCONHECIDO: {},
     };
     return fieldsByType[documentType] ?? {};

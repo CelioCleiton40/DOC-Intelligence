@@ -58,12 +58,12 @@ describe('DocumentsRepository', () => {
   });
 
   it('updateStatus atualiza o status do documento pelo ID', async () => {
-    (prisma.document.update as Mock).mockResolvedValue({ id: 'doc-1', status: 'PROCESSED' });
+    (prisma.document.update as Mock).mockResolvedValue({ id: 'doc-1', status: 'APPROVED' });
 
-    await documentsRepository.updateStatus('doc-1', 'PROCESSED');
+    await documentsRepository.updateStatus('doc-1', 'APPROVED');
     expect(prisma.document.update).toHaveBeenCalledWith({
       where: { id: 'doc-1' },
-      data: { status: 'PROCESSED' },
+      data: { status: 'APPROVED' },
     });
   });
 
