@@ -163,9 +163,21 @@ npm run dev
 
 ---
 
+## O que escolhemos testar e por quê
+
+Em vez de buscar 100% de cobertura cosmética em código trivial, concentramos a suíte de testes nas **áreas de maior risco arquitetural, financeiro e de segurança da aplicação**:
+
+1. **Concorrência e Locks na Revisão (`SELECT FOR UPDATE SKIP LOCKED`)**: Testamos múltiplos revisores consumindo a fila simultaneamente para assegurar que nenhum documento seja revisado em duplicidade nem gere contenção bloqueante.
+2. **Segurança de Acesso e Prevenção de BOLA/IDOR**: Testamos que um usuário autenticado não consegue acessar documentos de outro usuário (`404 Not Found`), além da validação rígida de papéis RBAC (`ATTENDANT` vs `REVIEWER`).
+3. **Defesa em Profundidade na Ingestão (Magic Bytes & Anti-Malware)**: Testamos a rejeição imediata de arquivos maliciosos mascarados (ex: executáveis com extensão `.pdf` ou arquivos corrompidos).
+4. **Deduplicação por Hash SHA-256**: Testamos que o reenvio de um arquivo idêntico reaproveita o resultado anterior sem disparar chamadas redundantes (e custosas) de IA.
+5. **Decisão por Threshold e Fallback de Falhas da IA**: Testamos as transições de status (`APPROVED` vs `UNDER_REVIEW`), garantindo que tanto notas baixas (`LOW_CONFIDENCE`) quanto indisponibilidade do provedor (`AI_UNAVAILABLE`) encaminhem o documento com segurança para o humano.
+
+---
+
 ## Executando os Testes e CI/CD
 
-O projeto conta com **148 testes automatizados** distribuídos em **23 suites** cobrindo regras de negócio, infraestrutura e ataques deliberados de segurança:
+O projeto conta com **162 testes automatizados** distribuídos em **25 suites** cobrindo regras de negócio, infraestrutura e ataques deliberados de segurança:
 
 ```bash
 # Executar todos os testes
@@ -182,7 +194,7 @@ npm run test:coverage
 O repositório possui uma pipeline no **GitHub Actions** (`.github/workflows/security-ci.yml`) que valida:
 1. `npm audit --audit-level=high` (Auditoria de vulnerabilidades em dependências)
 2. `npx tsc --noEmit` (Verificação estrita de tipagem TypeScript)
-3. `npm test` (Execução de todas as 18 suites de testes)
+3. `npm test` (Execução de todas as 25 suites de testes)
 
 ---
 
