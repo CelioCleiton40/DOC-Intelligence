@@ -161,6 +161,16 @@ npx prisma migrate dev --name init
 npm run dev
 ```
 
+### 6. Testando com Documentos Fictícios
+O projeto disponibiliza uma pasta [`samples/`](samples/) com documentos de teste 100% fictícios prontos para envio (PDFs válidos, PNGs, JPEGs e um arquivo malicioso disfarçado para testar a rejeição de segurança):
+- `samples/rg_ficticio_joao_silva.pdf`
+- `samples/cnh_ficticia_maria_oliveira.png`
+- `samples/procuracao_ficticia_mariana.pdf`
+- `samples/comprovante_residencia_ficticio.jpeg`
+- `samples/arquivo_malicioso_disfarcado.pdf`
+
+Consulte o [`samples/README.md`](samples/README.md) para exemplos de chamadas `cURL` e testes via Swagger UI.
+
 ---
 
 ## O que escolhemos testar e por quê
